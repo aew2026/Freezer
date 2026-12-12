@@ -1660,6 +1660,8 @@ function initSettings(onClose) {
         </div>
       </div>`;
   } else if (_fbUser) {
+    const householdId = getSettings().householdId || _fbUser.uid;
+    const isJoined = !!getSettings().householdId;
     authBlock = `
       <div class="settings-section">
         <h2>Sync</h2>
@@ -1670,6 +1672,22 @@ function initSettings(onClose) {
               <div class="settings-row__sub">${escHtml(_fbUser.displayName || _fbUser.email || 'Signed in')}</div>
             </div>
             <button class="btn btn--ghost" id="fbSignOutBtn">Sign out</button>
+          </div>
+          <div style="border-top:1px solid var(--color-border);margin-top:12px;padding-top:12px">
+            <div class="settings-row__label" style="margin-bottom:6px">Your Household ID</div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <code style="flex:1;font-size:12px;background:var(--color-surface-2);padding:6px 10px;border-radius:6px;word-break:break-all">${escHtml(householdId)}</code>
+              <button class="btn btn--ghost" id="fbCopyHouseholdId" style="font-size:12px;padding:6px 10px;flex-shrink:0">Copy</button>
+            </div>
+            <p style="font-size:12px;color:var(--color-text-secondary);margin-top:6px">Share this with someone to give them access to your freezer.</p>
+          </div>
+          <div style="border-top:1px solid var(--color-border);margin-top:12px;padding-top:12px">
+            <div class="settings-row__label" style="margin-bottom:6px">Join someone else's freezer</div>
+            <div style="display:flex;gap:8px">
+              <input class="input" id="fbJoinInput" type="text" placeholder="Paste their Household ID" style="flex:1;font-size:13px">
+              <button class="btn btn--ghost" id="fbJoinBtn" style="flex-shrink:0">Join</button>
+            </div>
+            ${isJoined ? `<button class="btn btn--ghost" id="fbLeaveBtn" style="width:100%;margin-top:8px;font-size:12px">Leave — use my own freezer</button>` : ''}
           </div>
         </div>
       </div>`;
@@ -1857,6 +1875,24 @@ function initSettings(onClose) {
 
   overlay.querySelector('#fbSignInBtn')?.addEventListener('click', () => { fbSignInWithGoogle(); });
   overlay.querySelector('#fbSignOutBtn')?.addEventListener('click', () => { fbSignOut(); });
+  overlay.querySelector('#fbCopyHouseholdId')?.addEventListener('click', () => {
+    const id = getSettings().householdId || _fbUser?.uid || '';
+    navigator.clipboard?.writeText(id).then(() => showToast('Household ID copied!')).catch(() => {});
+  });
+  overlay.querySelector('#fbJoinBtn')?.addEventListener('click', () => {
+    const newId = overlay.querySelector('#fbJoinInput')?.value.trim();
+    if (!newId || newId.length < 4) { showToast('Enter a valid Household ID'); return; }
+    if (!confirm(`Join this household? Your data will be replaced by theirs.`)) return;
+    saveSettings({ householdId: newId });
+    if (_fbUser) { fbStopListeners(); fbLoadAndListen(_fbUser.uid); }
+    initSettings(onClose);
+  });
+  overlay.querySelector('#fbLeaveBtn')?.addEventListener('click', () => {
+    if (!confirm('Leave and go back to your own freezer?')) return;
+    saveSettings({ householdId: '' });
+    if (_fbUser) { fbStopListeners(); fbLoadAndListen(_fbUser.uid); }
+    initSettings(onClose);
+  });
   overlay.querySelector('#fbRemoveConfig')?.addEventListener('click', () => {
     if (!confirm('Remove Firebase config? Sync will stop but your local data stays.')) return;
     fbStopListeners(); _db = null; _auth = null; _fbUser = null;
@@ -2207,13 +2243,19 @@ var _fbUser      = null;
 var _fbListeners = [];   // unsubscribe functions
 var _syncing     = false; // prevent feedback loops
 
+function getHouseholdId() {
+  return getSettings().householdId || (_fbUser ? _fbUser.uid : null);
+}
+
 // Called by storeWrite on every localStorage change
 function _onStoreWrite(key, value) {
   if (!_db || !_fbUser || _syncing) return;
   // Never silently erase inventory in Firestore with an empty array
   if (key === STORE_KEYS.inventory && Array.isArray(value) && value.length === 0) return;
+  const householdId = getHouseholdId();
+  if (!householdId) return;
   const docName = key.replace('frosttrack_', '');
-  _db.collection('users').doc(_fbUser.uid)
+  _db.collection('users').doc(householdId)
     .collection('data').doc(docName)
     .set({ value })
     .catch(e => console.warn('Firestore write failed', e));
@@ -2247,12 +2289,13 @@ function fbInit(config) {
 
 async function fbLoadAndListen(uid) {
   const keys = ['inventory', 'shopping', 'items', 'settings'];
+  const householdId = getHouseholdId() || uid;
 
   // Stop any previous listeners
   fbStopListeners();
 
   // First pass: load current Firestore data
-  const ref = _db.collection('users').doc(uid).collection('data');
+  const ref = _db.collection('users').doc(householdId).collection('data');
   const snap = await ref.get().catch(() => null);
 
   if (snap && !snap.empty) {

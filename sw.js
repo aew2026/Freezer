@@ -1,4 +1,4 @@
-const CACHE_NAME = 'frosttrack-v22';
+const CACHE_NAME = 'frosttrack-v23';
 
 // Rarely-changing assets safe to pre-cache on install
 const STATIC_SHELL = [
